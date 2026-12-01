@@ -1,0 +1,9 @@
+resolver: lts-23.7   # GHC 9.6.5 (compatible with HLS 2.x)
+compiler: ghc-9.6.6
+
+packages:
+  - .
+extra-deps:
+- SmithNormalForm-0.1.0.0
+
+allow-newer: true
