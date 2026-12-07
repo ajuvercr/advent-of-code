@@ -81,8 +81,6 @@ getNewTodo (x:xs) i
         next = apply x i
 
 -- Part 1
--- too low 15445
--- too high 25517
 part1 :: Day -> Int
 part1 ops = sum s
   where
