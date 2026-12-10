@@ -1,17 +1,15 @@
-{-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE TupleSections #-}
 {-# OPTIONS_GHC -Wno-incomplete-patterns #-}
+{-# OPTIONS_GHC -Wno-unrecognised-pragmas #-}
+
+{-# HLINT ignore "Eta reduce" #-}
 
 module Day10 (parseDay, part1, part2) where
 
-import qualified Control.Applicative as Set
-import qualified Control.Lens as M
-import Control.Monad.RWS (gets)
 import qualified Control.Monad.State as St
 import Data.Functor (($>))
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Debug.Trace (traceShow)
 import Utils (traceOutput)
 
 type Coord = (Int, Int)
@@ -41,15 +39,11 @@ insertSetBy cmp = loop
 
 infixr 8 $+
 
-($-) :: Coord -> Coord -> Coord
-(x1, y1) $- (x2, y2) = (x1 - x2, y1 - y2)
-
-infixr 8 $-
-
+deltas :: [Coord]
 deltas = [(1, 0), (-1, 0), (0, 1), (0, -1)]
 
 split :: (a -> Bool) -> [a] -> [[a]]
-split f [] = [[]]
+split _ [] = [[]]
 split f (x : xs) | f x = [] : split f xs
 split f (x : xs) | y : ys <- split f xs = (x : y) : ys
 
@@ -87,26 +81,18 @@ findMoves m at delta
   | m M.!? (at $+ delta) == Just Crystal = at
   | otherwise = delta $+ at
 
-runRobot :: Map -> Coord -> (Int, Coord)
-runRobot m start = dijkstra (const 0) n atEnd start
-  where
-    n x = (1,) . findMoves m x <$> deltas
-    atEnd x = m M.!? x == Just Safe
-
 moveRobots :: Map -> [Coord] -> [[Coord]]
 moveRobots m x = move <$> deltas
   where
     move delta = flip (findMoves m) delta <$> x
 
 runRobots :: Map -> [Coord] -> Int
-runRobots m xs = fst $ dijkstra eval (map (traceShow targets (1,)) . moveRobots m) atEnd xs
+runRobots m xs = fst $ dijkstra eval (map (1,) . moveRobots m) atEnd xs
   where
     atEnd :: [Coord] -> Bool
     atEnd = all ((== Just Safe) . (m M.!?))
-    targets = snd . runRobot m <$> xs
-    eval xs = maximum $ (counts M.!) <$> xs
+    eval xs' = maximum $ (counts M.!) <$> xs'
     counts = countsMap m
-    v (x1, y1) (x2, y2) = abs (x1 - x2) + abs (y1 - y2)
 
 runToSafe :: Map -> [Coord] -> State [Coord]
 runToSafe _ [] = pure []
@@ -131,15 +117,12 @@ countsMap m = St.execState (runToSafe m starts) (M.fromList $ (,0) <$> starts)
   where
     starts = fst <$> (((== Safe) . snd) `filter` M.toList m)
 
-forMap ([], _) = 0
-forMap (bots, m) = sum $ (counts M.!) <$> bots
+part1 :: Day -> Int
+part1 day = product (t <$> day)
   where
-    counts = countsMap m
+    t (bots, m) = sum $ (countsMap m M.!) <$> bots
 
-forMap' (bots, m) = traceOutput "Output" (runRobots m) bots
-
-part1 day = product (forMap <$> day)
-
-part2 day = (xs, product xs)
+part2 :: Day -> Int
+part2 day = product $ forMap' <$> day
   where
-    xs = forMap' <$> day
+    forMap' (bots, m) = traceOutput "Output" (runRobots m) bots
