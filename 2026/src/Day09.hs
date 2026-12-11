@@ -2,11 +2,8 @@
 
 module Day09 (parseDay, part1, part2) where
 
-import Control.Applicative ((<|>))
 import qualified Data.Map as M
-import Data.Maybe (fromJust, mapMaybe)
-import qualified Data.Set as S
-import Debug.Trace (trace, traceShow)
+import Data.Maybe (mapMaybe)
 
 type Coord = (Int, Int)
 
@@ -63,10 +60,8 @@ findConnection coord m = applySides coord sides' $ applySides coord sides m
 
 checkc = [(topC, bots, tops), (botC, tops, bots), (leftC, rights, lefts), (rightC, lefts, rights)]
 
-checkTop :: Map -> Coord -> Char -> Bool
-checkTop m at c = all actualCheck checkc
-  where
-    actualCheck (delta, first, second) = (c `elem` first) == (m M.! (at $+ delta) `elem` second)
+allAllowed :: Map -> Coord -> [Char]
+allAllowed m c = allowed m c `filter` "-|JLF7"
 
 allowed :: Map -> Coord -> Char -> Bool
 allowed m at c = all actualCheck checkc
@@ -143,10 +138,6 @@ connects '7' = Just ((-1, 0), (0, 1))
 connects 'F' = Just ((1, 0), (0, 1))
 connects _ = Nothing
 
-firstJust :: (t -> Maybe a) -> [t] -> Maybe a
-firstJust _ [] = Nothing
-firstJust f' (x : xs) = f' x <|> firstJust f' xs
-
 nextD :: Coord -> Char -> Maybe Coord
 nextD x c = connects c >>= f
   where
@@ -154,21 +145,6 @@ nextD x c = connects c >>= f
       | a == x = Just b
       | b == x = Just a
       | otherwise = Nothing
-
-travel :: (Map -> String) -> (Map -> Map) -> ((Coord, Coord) -> [(Coord, Coord)]) -> Map -> (Coord, Coord) -> Maybe Map
-travel _ _ _ m _
-  | '.' `notElem` (snd <$> M.toList m) = Just m
-travel show apply get m (from, to) = actualTravel (m M.! to)
-  where
-    actualTravel '#' = Nothing
-    actualTravel '.' = tryIt $ allowed m to `filter` "-|JLF7"
-    actualTravel _ = Nothing
-    tryIt [] = Nothing
-    tryIt (x : xs) = (nextD dx x >>= newTargets) <|> tryIt xs
-      where
-        newMap = M.insert to x m --  apply (M.insert to x m)
-        newTargets dir = firstJust (travel show apply get newMap) (get (to, dir))
-    dx = from $- to
 
 t :: Coord -> Coord -> Map -> Maybe (Coord, Coord)
 t from to m = m M.!? to >>= actualTravel
@@ -184,13 +160,50 @@ startT m from delta = m M.!? (from $+ delta) >>= move
     move '#' = Nothing
     move _ = ((from, delta),) <$> t from (from $+ delta) m
 
-part2 (m, w, h) = traced m''
+mNeigh :: Map -> ((Coord, Coord), (Coord, Coord)) -> Maybe (Coord, Coord)
+mNeigh m ((s, d), (_, t))
+  | m M.!? (s $+ d) == Just '.' = Nothing
+  | otherwise = neighs s t
+
+neighs :: Coord -> Coord -> Maybe (Coord, Coord)
+neighs a b
+  | abs x + abs y == 1 = Just (a, b)
+  | otherwise = Nothing
   where
-    dots = fst <$> ((== '.') . snd) `filter` M.toList m'
-    connections = (\x -> mapMaybe (startT m' x) [topC, botC, leftC, rightC]) `concatMap` dots
-    connectionsMap = M.fromListWith (++) $ (\(k, v) -> (k, [v])) <$> connections
-    traced (Just m) = trace (p coords m) (sum $ uncurry cost <$> M.toList m)
-    traced Nothing = 0
-    m'' = travel (p coords) (findAllConnections coords) (\k -> M.findWithDefault [] k connectionsMap) m' (snd $ head connections)
-    m' = findAllConnections coords m
+    (x, y) = a $- b
+
+findCorrectInsert :: (Coord, [Char], Coord, [Char]) -> Maybe Char
+findCorrectInsert (from, [a, b], to, _) = connects a >>= try
+  where
+    try (d1, d2)
+      | to == (d1 $+ from) || to == (d2 $+ from) = connects b >>= try'
+      | otherwise = Just a
+    try' (d1, d2)
+      | to == (d1 $+ from) || to == (d2 $+ from) = Nothing
+      | otherwise = Just b
+findCorrectInsert _ = Nothing
+
+insertGood :: Map -> (Coord, [Char], Coord, [Char]) -> Map
+insertGood m x@(at, _, _, _) = case findCorrectInsert x of
+  (Just c) -> M.insert at c m
+  _ -> m
+
+applyAllNeighs :: Map -> Map
+applyAllNeighs m = foldl insertGood m sidedOptions
+  where
+    dots = fst <$> ((== '.') . snd) `filter` M.toList m
+    connections = (\x -> mapMaybe (startT m x) [topC, botC, leftC, rightC]) `concatMap` dots
+    sided = mNeigh m `mapMaybe` connections
+    sidedOptions = (\(a, b) -> (a, allAllowed m a, b, allAllowed m b)) <$> sided
+
+iteration :: [[Coord]] -> Map -> Map
+iteration coords m
+  | m == m' = m
+  | otherwise = iteration coords m'
+  where
+    m' = findAllConnections coords $ applyAllNeighs m
+
+part2 (m, w, h) = sum $ uncurry cost <$> M.toList m'
+  where
+    m' = iteration coords m
     coords = [[(j, i) | j <- [0 .. w - 1]] | i <- [0 .. h - 1]]
