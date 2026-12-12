@@ -10,9 +10,9 @@ import Data.List (delete, find, sort)
 import qualified Data.Map as M
 import Data.Maybe (isNothing, listToMaybe, mapMaybe)
 import qualified Data.Set as S
-import Debug.Trace (traceShow)
+import Debug.Trace (trace, traceShow)
 import NanoParsec (Parser, delimitered, number, runParser, str, string)
-import Utils (traceInput)
+import Utils (traceInput, traceOutput)
 
 type Coord = (Int, Int)
 
@@ -105,8 +105,8 @@ applyAll locs = do
     Just next' -> applyAll (applyNext' locs next')
 
 -- Part n1
-part1 :: [Part] -> (Int, Coord)
-part1 xs = (length locs, locs M.! "SHOVEL")
+-- part1 :: [Part] -> (Int, Coord)
+part1 xs = (length locs, locs M.!? "SHOVEL")
   where
     locs = St.evalState (applyAll M.empty) xs
 
@@ -115,40 +115,71 @@ rotate (id', Between from to) = [(to, BetweenInv id' from), (from, BetweenInv id
 rotate (id', Delta (dx, dy) to) = [(to, Delta (-dx, -dy) id')]
 rotate _ = []
 
-fancyInbetween :: [Part] -> Part -> Maybe ((String, String), Part)
-fancyInbetween parts (id1, Between a b) = firstJust isFound parts
+fancyInbetween :: [Part] -> Part -> [((String, String), Part)]
+fancyInbetween parts (id1, Between a b) = isFound `mapMaybe` parts
   where
     isFound (id2, Between a' b')
+      | (Between a b) == (Between b' a') = Just ((id1, id2), (id1, Between a b))
       | (id1, Between a b) == (id2, Between a' b') = Nothing
+      -- if two things are the same, the third one is as well
       | S.fromList [id1, b] == S.fromList [id2, b'] = Just ((a, a'), (id1, Between a b))
       | S.fromList [id1, b] == S.fromList [id2, a'] = Just ((a, b'), (id1, Between a b))
       | S.fromList [id1, a] == S.fromList [id2, b'] = Just ((b, a'), (id1, Between a b))
       | S.fromList [id1, a] == S.fromList [id2, a'] = Just ((b, b'), (id1, Between a b))
       | otherwise = Nothing
     isFound _ = Nothing
-fancyInbetween _ _ = Nothing
+fancyInbetween _ _ = []
 
-fancyInbetweens :: [Part] -> Maybe ((String, String), Part)
-fancyInbetweens x = firstJust (fancyInbetween x) x
+parts :: Part -> [String]
+parts (a, At _) = [a]
+parts (a, Delta _ b) = [a, b]
+parts (a, Between b c) = [a, b, c]
+parts (a, BetweenInv b c) = [a, b, c]
+
+fancyInbetweens :: [Part] -> [((String, String), Part)]
+fancyInbetweens x = fancyInbetween x `concatMap` x
 
 firstJust :: (t -> Maybe a) -> [t] -> Maybe a
 firstJust _ [] = Nothing
 firstJust f' (x : xs) = f' x <|> firstJust f' xs
 
-getSameBuilding :: Day -> Maybe ((String, String), Part)
-getSameBuilding days = firstJust filterOne days
+getSameBuilding :: Day -> [((String, String), Part)]
+getSameBuilding days = filterOne `mapMaybe` days
   where
     filterOne day = firstJust (f day) days
-    f _ ("X", _) = Nothing
-    f (id'', Between a b) (id', Between a' b')
-      | a == b' || b == a' = Just ((id'', id'), (id'', Between a b))
+    f (id'', Delta d a) (id', Delta d2 b)
+      | d == d2 && id' == id'' = Just ((a, b), (id'', Delta d a))
     f (id'', loc) (id', loc')
       | id'' == id' = Nothing
       | loc == loc' = Just ((id'', id'), (id'', loc))
       | otherwise = Nothing
 
-getIsSelf :: Day -> Maybe ((String, String), Part)
-getIsSelf = firstJust f
+findBetween :: Day -> Loc -> Maybe String
+findBetween xs (Between a b) = toOutput found
+  where
+    isGood (Between c d) = (a == c && b == d) || (a == d && b == c)
+    isGood _ = False
+    found = (isGood . snd) `filter` xs
+    toOutput ((f, _) : _) = Just f
+    toOutput [] = Nothing
+findBetween _ _ = Nothing
+
+getSquare :: Day -> [((String, String), Part)]
+getSquare day = uncurry getSquare' `concatMap` [(a, b) | a <- day, b <- day]
+  where
+    getSquare' :: Part -> Part -> [((String, String), Part)]
+    getSquare' (id1, Between a b) (id2, Between c d) = getCenter center newBetween
+      where
+        center = (\x -> traceShow ("center", x) x) <$> findBetween day (Between id1 id2)
+        newBetween = (newBetween' <|> newBetween'') >>= traceInput "newBetween" (findBetween day)
+        newBetween'' = Between <$> findBetween day (Between a c) <*> findBetween day (Between b d)
+        newBetween' = Between <$> findBetween day (Between a d) <*> findBetween day (Between b c)
+    getSquare' _ _ = []
+    getCenter (Just x) (Just y) = [(traceShow ("squarey", x, y) (x, y), ("", At (0, 0)))]
+    getCenter _ _ = []
+
+getIsSelf :: Day -> [((String, String), Part)]
+getIsSelf x = f `mapMaybe` x
   where
     f (i, Between x y)
       | i == x = Just ((i, y), (i, Between x y))
@@ -160,27 +191,23 @@ firstIs :: [a -> Maybe b] -> a -> Maybe b
 firstIs [] _ = Nothing
 firstIs (x : xs) a = x a <|> firstIs xs a
 
-getNextEq :: St.State Day (Maybe (String, String))
-getNextEq = St.gets (firstIs [getSameBuilding, getIsSelf, fancyInbetweens]) >>= apply
+getNextEq :: [(String, String)] -> St.State Day (Maybe (String, String))
+getNextEq done = St.gets items >>= apply
   where
-    apply :: Maybe ((String, String), Part) -> St.State Day (Maybe (String, String))
-    apply (Just (out, toDelete)) = o
-      where
-        o = St.modify (delete toDelete) $> Just out
-    apply Nothing = pure Nothing
+    items st = (isAllowed . fst) `filter` concat [getSameBuilding st, getIsSelf st, fancyInbetweens st, getSquare st]
+    isAllowed e = e `notElem` done
+    apply :: [((String, String), Part)] -> St.State Day (Maybe (String, String))
+    apply ((out, toDelete) : _) = pure $ Just out
+    -- where
+    --   o = St.modify (delete toDelete) $> Just out
+    apply [] = pure Nothing
 
-eqs :: St.State Day [(String, String)]
-eqs = getNextEq >>= apply
+eqs :: [(String, String)] -> St.State Day [(String, String)]
+eqs done = getNextEq done >>= apply
   where
     apply :: Maybe (String, String) -> St.State Day [(String, String)]
-    apply Nothing = pure []
-    apply (Just (from, to)) = ((from, to) :) <$> (St.modify (\x -> applyEq x from to) >> eqs)
-
-sortXLast :: Day -> Day
-sortXLast xs = notXs ++ isX
-  where
-    partition p xs' = (filter p xs, filter (not . p) xs')
-    (isX, notXs) = partition ((== "X") . fst) xs
+    apply Nothing = pure done
+    apply (Just (from, to)) = St.modify (\x -> applyEq x from to) >> eqs ((from, to) : done)
 
 findEq :: [(String, String)] -> S.Set String -> S.Set String
 findEq xs z
@@ -191,13 +218,50 @@ findEq xs z
     newSnd = ((`S.member` z) . snd) `filter` xs
     newSet = foldr S.insert z ((snd <$> newFst) ++ (fst <$> newSnd))
 
+printPart :: Part -> String
+printPart (id', At (x, y)) = id' ++ " is at " ++ show x ++ "," ++ show y
+printPart (id', Between x y)
+  | x < y = id' ++ " is between " ++ x ++ " and " ++ y
+  | otherwise = id' ++ " is between " ++ y ++ " and " ++ x
+printPart (id', Delta (x, y) z) = id' ++ " is " ++ show x ++ "," ++ show y ++ " from " ++ z
+printPart _ = error "invalid part"
+
+findParallels :: Day -> Day
+findParallels day = day ++ newOnces
+  where
+    newOnces = uncurry try `mapMaybe` [(a, b) | a <- day, b <- day]
+    try (m1, Between a1 b1) (m2, Between a2 b2) = (\x -> (m1, Delta x m2)) <$> (z (a1, a2) (b1, b2) <|> z (a1, b2) (b1, a2))
+      where
+        z a b = do
+          first <- uncurry findDelta a
+          second <- uncurry findDelta b
+          try' first second
+    try _ _ = Nothing
+
+    try' :: Coord -> Coord -> Maybe Coord
+    try' a b
+      | a == b = Just a
+      | otherwise = Nothing
+
+    findDelta :: String -> String -> Maybe Coord
+    findDelta a b = firstJust (findDelta' a b) day
+    findDelta' a b (a1, Delta x b1)
+      | (a == a1) && (b == b1) = Just x
+      | (a == b1) && (a == b1) = Just (-1 * fst x, -1 * snd x)
+      | otherwise = Nothing
+    findDelta' _ _ _ = Nothing
+
 -- Part 2
 -- wrong 13124,9395
 -- wrong 13093,10241
+-- 13766,10475
 part2 xs = (length locs, length s, length $ S.fromList eq, found)
   where
-    (locs, s) = St.runState (applyAll M.empty) xs''
-    xs' = sortXLast $ xs ++ concatMap rotate xs
-    (eq, xs'') = St.runState eqs xs'
+    xs' = traced ++ concatMap rotate traced
+    (eq, xs'') = St.runState (eqs []) xs
+    traced = findParallels xs''
+    (locs, s) = St.runState (applyAll M.empty) xs'
     xss = S.toList $ findEq eq (S.singleton "X")
     found = mapMaybe (locs M.!?) xss
+
+-- tarced =
