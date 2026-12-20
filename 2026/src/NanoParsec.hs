@@ -153,6 +153,11 @@ delimitered del p = do
   a <- p
   (reserved del >> (a :) <$> delimitered del p) <|> return [a]
 
+checkStr :: (String -> Bool) -> Parser ()
+checkStr f = Parser $ \case
+  c : cs -> if f (c : cs) then pure ((), c : cs) else empty
+  _ -> empty
+
 check :: (Char -> Bool) -> Parser ()
 check f = Parser $ \case
   c : cs -> if f c then pure ((), c : cs) else empty
