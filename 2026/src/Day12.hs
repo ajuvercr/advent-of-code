@@ -206,9 +206,9 @@ printDay1 [] = 0
 
 -- Part 2
 part1 :: [(Char, String, Map)] -> [Int]
-part1 x = trace' (printDay1 $ head ds) <$> M.toList (mastermap ds)
+part1 x = trace' (printDay1 $ last ds) <$> M.toList (mastermap ds)
   where
-    ds = reverse $ recurX 10 recur x
+    ds = recurX 10 recur x
     trace' value (k, v) = trace ("room " ++ show k ++ "\n" ++ lined v ++ "\n\n") value
 
 -- Part 2
